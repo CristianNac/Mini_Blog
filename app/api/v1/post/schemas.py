@@ -1,6 +1,7 @@
 
+from fastapi import Form
 from pydantic import BaseModel, Field, field_validator, EmailStr, ConfigDict
-from typing import Optional, List,Union, Literal
+from typing import Optional, List,Union, Literal, Annotated
 
 class Tag(BaseModel):
     name: str = Field(..., min_length=2, max_length=30, description='Nombre de la etiqueta')
@@ -16,7 +17,10 @@ class PostBase(BaseModel):
     content:Optional[str]='Contenido no disponible'
     tags: Optional[List[Tag]] = Field(default_factory=list) #[]
     author: Optional[Author] = None
+    image_url: Optional[str] = None
+
     model_config = ConfigDict(from_attributes=True)
+
 
 class PostCreate(BaseModel):
     title:str = Field(
@@ -43,6 +47,16 @@ class PostCreate(BaseModel):
             if i in value.lower():
                 raise ValueError(f'El título no puede contener la palabra {i}')
         return value
+    
+    @classmethod
+    def as_form(
+        cls,
+        title: Annotated[str, Form(min_length=3)],
+        content: Annotated[str, Form(min_length=20)],
+        tags: Annotated[Optional[List], Form()] = None
+    ):
+        tag_objs = [Tag(name=t) for t in (tags or [])]
+        return cls(title = title, content = content, tags = tag_objs)
         
 
 class PostUpdate(BaseModel):

@@ -1,16 +1,34 @@
 
+import time
+import asyncio
+import threading
 from math import ceil
-from fastapi import APIRouter, Query, Depends, Path, HTTPException, status
+from fastapi import APIRouter, Query, Depends, Path, HTTPException, status, UploadFile, File
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from typing import Optional, List, Union, Literal
+from typing import Optional, List, Union, Literal, Annotated
 from app.core.db import get_db
+from app.services.file_storage import save_uploaded_image
 from .schemas import (PostPublic, PaginatedPost,
                        PostCreate, PostUpdate, PostSummary)
 from .repository import PostRepository
 from app.core.security import oauth2_scheme, get_current_user
 
 router = APIRouter(prefix = '/posts', tags = ["posts"])
+
+@router.get('\sync')
+def sync_endpoint():
+    print("Sync thread ", threading.current_thread.name)
+    time.sleep(8)
+    return {'message':"Función sincrona terminó"}
+
+@router.get('async')
+async def async_endpoint():
+    print("ASync thread ", threading.current_thread.name)
+    await asyncio.sleep(8)                               #Esperando la respuesta
+    return {'message':"Función asíncrona terminó"}
+
+
 
 @router.get("", response_model = PaginatedPost)
 
@@ -102,15 +120,21 @@ def get_post(post_id:int=Path(
     return PostSummary.model_validate(post, from_attributes=True)
 
 @router.post('', response_model=PostPublic,response_description='Post creado (Ok)', status_code=status.HTTP_201_CREATED )
-def create_post(post:PostCreate, db: Session = Depends(get_db), user = Depends(get_current_user)):
+def create_post(post:Annotated[PostCreate, Depends(PostCreate.as_form)], image:Optional[UploadFile] = File(None), db: Session = Depends(get_db), user = Depends(get_current_user)):
     repository = PostRepository(db)
-
+    saved = None
     try:
+        if image is not None:
+            saved = save_uploaded_image(image)
+
+        image_url = saved['url'] if saved else None
+
         post = repository.create_post(
             title = post.title,
             content = post.content,
             author = user,
-            tags = [tag.model_dump() for tag in post.tags] 
+            tags = [tag.model_dump() for tag in post.tags],
+            image_url = image_url
         )
         db.commit()
         db.refresh(post)              # Trae el id y el created at o algo así
