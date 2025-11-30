@@ -1,9 +1,12 @@
 
 from math import ceil
 from typing import Optional, List, Tuple
+from fastapi import Depends
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session, selectinload, joinedload
-from app.models import PostORM, AuthorORM, TagORM
+from app.core.security import get_current_user
+from app.models import PostORM, User, TagORM
+from app.utils.slugify_utils import ensure_unique_slug, slugify_base
 
 class PostRepository():
     def __init__(self, db:Session):
@@ -12,6 +15,12 @@ class PostRepository():
     def get(self, post_id: int) -> Optional[PostORM]:
         post_find = select(PostORM).where(PostORM.id == post_id)
         return self.db.execute(post_find).scalar_one_or_none()
+    
+    def get_by_slug(self, slug:str)->Optional[PostORM]:
+        query = (select(PostORM).where(PostORM.slug == slug)
+        )
+        return self.db.execute(query).scalar_one_or_none()
+
 
     def search(self,
                query: Optional[str],
@@ -55,28 +64,18 @@ class PostRepository():
             select(PostORM)
             .options(
                 selectinload(PostORM.tags),          #Optimiza la búsqueda 
-                joinedload(PostORM.author)
+                joinedload(PostORM.user),
             ).where(PostORM.tags.any(func.lower(TagORM.name).in_(normalized_tag_names)))
             .order_by(PostORM.id.asc())
         )  
         
         return self.db.execute(post_list).scalars().all()
     
-    def ensure_author(self, name:str, email:str) -> AuthorORM:
+    def ensure_author(self, name:str, email:str) -> User:
 
         author_obj = self.db.execute(
-            select(AuthorORM).where(AuthorORM.email == email)     #En la base de datos existe el post author email?
+            select(User).where(User.email == email)     #En la base de datos existe el post author email?
         ).scalar_one_or_none()
-
-        if author_obj:
-            return author_obj
-        
-        
-        author_obj = AuthorORM(name=name, 
-                            email = email)
-        
-        self.db.add(author_obj)
-        self.db.flush()              #Agregar el id antes de hacer el commit
 
         return author_obj
     
@@ -97,14 +96,17 @@ class PostRepository():
 
         return tag_obj
     
-    def create_post(self, title: str, content: str, author: Optional[dict], tags: List[dict], image_url:str) -> PostORM:
+    def create_post(self, title: str, content: str, tags: List[dict], image_url:str,
+                     category_id:Optional[int],  author:User = Depends(get_current_user)) -> PostORM:
         author_obj = None
         if author:
-            author_obj = self.ensure_author(author['username'], author['email'])
+            author_obj = self.ensure_author(author.full_name, author.email)
 
-        post = PostORM(title=title, content = content, image_url = image_url, author = author_obj)
+        unique_slug = ensure_unique_slug(self.db, title)
 
-        
+        post = PostORM(title=title, slug = unique_slug, content = content, image_url = image_url,
+                        user = author_obj, category_id= category_id)
+
         names = tags[0]["name"].split(',')
         for name in names:
             name = name.strip().lower()
